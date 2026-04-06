@@ -10,10 +10,27 @@ class Venue extends Model
     use HasFactory;
 
     protected $fillable = [
-        'user_id', 'name', 'slug', 'address', 'city', 'state', 'zip_code',
-        'contact_phone', 'email', 'website_url', 'capacity', 'price_per_plate',
-        'description', 'start_time', 'end_time', 'amenities', 'event_types',
-        'images', 'primary_image', 'status','owner_id'
+        'user_id',
+        'name',
+        'slug',
+        'address',
+        'city',
+        'state',
+        'zip_code',
+        'contact_phone',
+        'email',
+        'website_url',
+        'capacity',
+        'price_per_plate',
+        'description',
+        'start_time',
+        'end_time',
+        'amenities',
+        'event_types',
+        'images',
+        'primary_image',
+        'status',
+        'owner_id'
     ];
 
     protected $casts = [
@@ -24,7 +41,8 @@ class Venue extends Model
         'price_per_plate' => 'float',
     ];
 
-    public function user() {
+    public function user()
+    {
         return $this->belongsTo(User::class);
     }
     /**
@@ -41,5 +59,9 @@ class Venue extends Model
     public function inquiries()
     {
         return $this->hasMany(VenueInquiry::class);
+    }
+    public function bookings()
+    {
+        return $this->hasMany(Booking::class);
     }
 }

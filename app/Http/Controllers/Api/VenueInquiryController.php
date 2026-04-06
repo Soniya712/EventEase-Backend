@@ -172,57 +172,36 @@ class VenueInquiryController extends Controller
                     'message' => 'Unauthenticated'
                 ], 401);
             }
-            
-            Log::info('Fetching owner inquiries', [
-                'user_id' => $user->id,
-                'user_roles' => $user->getRoleNames()
-            ]);
-            
-            // Check if user is owner or admin
-            if (!$user->hasRole('owner') && !$user->hasRole('admin')) {
+    
+            // Only owner allowed
+            if (!$user->hasRole('owner')) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'Unauthorized - Only venue owners and admins can view inquiries'
+                    'message' => 'Unauthorized - Only venue owners can view inquiries'
                 ], 403);
             }
-
-            // If admin, they can see all inquiries
-            if ($user->hasRole('admin')) {
-                $inquiries = VenueInquiry::with(['venue', 'user'])
-                    ->orderBy('created_at', 'desc')
-                    ->paginate($request->get('per_page', 15));
-            } else {
-                // Owner sees only inquiries for their venues
-                $venues = Venue::where('owner_id', $user->id)->pluck('id');
-                
-                if ($venues->isEmpty()) {
-                    return response()->json([
-                        'success' => true,
-                        'data' => [
-                            'data' => [],
-                            'current_page' => 1,
-                            'per_page' => 15,
-                            'total' => 0
-                        ]
-                    ]);
-                }
-                
-                $inquiries = VenueInquiry::whereIn('venue_id', $venues)
-                    ->with(['venue', 'user'])
-                    ->orderBy('created_at', 'desc')
-                    ->paginate($request->get('per_page', 15));
-            }
-
+    
+            $perPage = $request->get('per_page', 15);
+    
+            // 🔥 CORE LOGIC → Only owner's venue inquiries
+            $inquiries = VenueInquiry::whereHas('venue', function ($query) use ($user) {
+                    $query->where('owner_id', $user->id);
+                })
+                ->with(['venue', 'user'])
+                ->latest()
+                ->paginate($perPage);
+    
             return response()->json([
                 'success' => true,
                 'data' => $inquiries
             ]);
             
         } catch (\Exception $e) {
-            Log::error('Error fetching owner inquiries: ' . $e->getMessage());
+            \Log::error('Error fetching owner inquiries: ' . $e->getMessage());
+    
             return response()->json([
                 'success' => false,
-                'message' => 'Failed to fetch inquiries: ' . $e->getMessage()
+                'message' => 'Failed to fetch inquiries'
             ], 500);
         }
     }

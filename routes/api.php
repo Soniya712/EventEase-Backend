@@ -8,6 +8,8 @@ use App\Http\Controllers\Api\VenueController;
 use App\Http\Controllers\Api\BookingController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\AdminDashboardController;
+use App\Http\Controllers\Api\KhaltiPaymentController;
+use App\Http\Controllers\PaymentController;
 
 /*
 |--------------------------------------------------------------------------
@@ -15,13 +17,20 @@ use App\Http\Controllers\Api\AdminDashboardController;
 |--------------------------------------------------------------------------
 */
 
-// Authentication
 Route::post('/register', [AuthController::class, 'register']);
 Route::post('/login', [AuthController::class, 'login']);
-
-// Customer Browsing (Public)
 Route::get('public/venues', [VenueController::class, 'publicIndex']);
 Route::get('public/venues/{id}', [VenueController::class, 'publicShow']);
+
+// Public routes (no authentication needed)
+Route::prefix('venues')->group(function () {
+    Route::get('/search', [VenueController::class, 'publicSearch']);          // Search with filters
+    Route::get('/popular-locations', [VenueController::class, 'popularLocations']); // Homepage locations
+    Route::get('/hero-slides', [VenueController::class, 'heroSlides']);       // Homepage hero slides
+    Route::get('/stats-summary', [VenueController::class, 'statsSummary']);   // Stats for homepage
+    Route::get('/', [VenueController::class, 'publicIndex']);                 // All venues (existing)
+    Route::get('/{id}', [VenueController::class, 'publicShow']);              // Single venue (existing)
+});
 
 /*
 |--------------------------------------------------------------------------
@@ -30,67 +39,51 @@ Route::get('public/venues/{id}', [VenueController::class, 'publicShow']);
 */
 
 Route::middleware('auth:sanctum')->group(function () {
-    
-    // User Management
+
     Route::get('/user', [AuthController::class, 'user']);
     Route::post('/logout', [AuthController::class, 'logout']);
 
-    /*
-    | CUSTOMER BOOKING ROUTES
-    */
-    Route::post('/bookings', [BookingController::class, 'store']);       
-    Route::get('/my-bookings', [BookingController::class, 'userBookings']); 
+    // Customer Booking Routes
+    Route::post('/bookings', [BookingController::class, 'store']);
+    Route::get('/bookings/{id}', [BookingController::class, 'show']);
+    Route::get('/my-bookings', [BookingController::class, 'userBookings']);
 
-    /*
-    | CUSTOMER INQUIRY ROUTES
-    */
-    // Submit a new inquiry
+    // Customer Inquiry Routes
     Route::post('/venues/{venueId}/inquiries', [VenueInquiryController::class, 'store']);
-    
-    // Get user's own inquiries
     Route::get('/user/inquiries', [VenueInquiryController::class, 'getUserInquiries']);
-    
-    // Get inquiries for a specific venue (owner only)
     Route::get('/venues/{venueId}/inquiries', [VenueInquiryController::class, 'getVenueInquiries']);
-    
-    // Update inquiry status (reply, mark as completed)
     Route::put('/inquiries/{id}/status', [VenueInquiryController::class, 'updateStatus']);
-    
-    // Get inquiry statistics for dashboard
     Route::get('/inquiries/stats', [VenueInquiryController::class, 'getStats']);
 
-    /*
-    | OWNER ROUTES
-    */
+    // Owner Routes
     Route::prefix('owner')->group(function () {
         Route::get('/dashboard', [VenueController::class, 'dashboardStats']);
         Route::apiResource('venues', VenueController::class);
-        
-        // Owner Booking Management
-        Route::get('/bookings', [BookingController::class, 'ownerBookings']); 
+        Route::get('/bookings', [BookingController::class, 'ownerBookings']);
         Route::post('/bookings/{id}/status', [BookingController::class, 'updateStatus']);
-        
-        // Owner Inquiry Management - Get all inquiries for owner's venues
         Route::get('/inquiries', [VenueInquiryController::class, 'getOwnerAllInquiries']);
     });
 
-    /*
-    | ADMIN ROUTES
-    */
+    // Admin Routes
     Route::prefix('admin')->group(function () {
-        // Admin Dashboard Stats
         Route::get('/dashboard-stats', [AdminDashboardController::class, 'index']);
-
-        // Venue Approvals
         Route::get('/venues/approvals', [VenueController::class, 'adminApprovals']);
         Route::post('/venues/{id}/approve', [VenueController::class, 'approve']);
         Route::post('/venues/{id}/reject', [VenueController::class, 'reject']);
-        
-        // User Management (Admin only)
         Route::apiResource('users', UserController::class);
-        
-        // Admin Inquiry Management - View all inquiries
-        Route::get('/inquiries', [VenueInquiryController::class, 'getOwnerAllInquiries']); // Admin can see all
+        Route::get('/inquiries', [VenueInquiryController::class, 'getOwnerAllInquiries']);
         Route::get('/inquiries/stats', [VenueInquiryController::class, 'getStats']);
     });
+
+    // Payment initiation (requires auth)
+    Route::post('/payment/initiate', [PaymentController::class, 'initiateEsewa']);
 });
+
+// eSewa callbacks – MUST be public (no auth)
+Route::any('/payment/esewa/success', [PaymentController::class, 'esewaSuccess'])->name('esewa.success');
+Route::any('/payment/esewa/failure', [PaymentController::class, 'esewaFailure'])->name('esewa.failure');
+
+Route::post('/khalti-payment/initiate', [KhaltiPaymentController::class, 'initiate'])->middleware('auth:sanctum');
+Route::any('/khalti-payment/verify', [KhaltiPaymentController::class, 'verify']);
+Route::post('/khalti-payment/initiate-full', [KhaltiPaymentController::class, 'initiateFullPayment'])->middleware('auth:sanctum');
+Route::get('/khalti-payment/verify-full', [KhaltiPaymentController::class, 'verifyFullPayment']);

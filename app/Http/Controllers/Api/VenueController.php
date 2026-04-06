@@ -11,6 +11,8 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\DB;
+
 
 class VenueController extends Controller
 {
@@ -118,6 +120,7 @@ class VenueController extends Controller
 
             $venue = Venue::create([
                 'user_id' => Auth::id(),
+                'owner_id'=>Auth::id(),
                 'name' => $request->name,
                 'slug' => Str::slug($request->name) . '-' . uniqid(),
                 'city' => $request->city,
@@ -306,5 +309,170 @@ class VenueController extends Controller
         // You can use Mail::send() or create a notification
         
         return response()->json(['message' => 'Inquiry sent successfully']);
+    }
+
+    /**
+     * PUBLIC: Search venues with filters (location, guests)
+     * GET /api/venues/search?location=Kathmandu&guests=300
+     */
+    public function publicSearch(Request $request)
+    {
+        $query = Venue::where('status', 'active');
+        
+        // Filter by location (city)
+        if ($request->filled('location')) {
+            $query->where('city', 'like', '%' . $request->location . '%');
+        }
+        
+        // Filter by guest capacity (minimum capacity)
+        if ($request->filled('guests')) {
+            $guestCount = (int) $request->guests;
+            $query->where('capacity', '>=', $guestCount);
+        }
+        
+        // Filter by guest range (alternative: 100-300, 300-500)
+        if ($request->filled('guest_range')) {
+            $range = explode('-', $request->guest_range);
+            if (count($range) == 2) {
+                $min = (int) $range[0];
+                $max = (int) $range[1];
+                $query->whereBetween('capacity', [$min, $max]);
+            }
+        }
+        
+        // Sort by recommendation (most popular: views or bookings)
+        // If you have a 'views' column, use it; otherwise fallback to capacity desc
+        $sortBy = $request->get('sort', 'recommended');
+        if ($sortBy === 'recommended') {
+            // If you added 'views' column, use: $query->orderBy('views', 'desc');
+            $query->orderBy('capacity', 'desc')->orderBy('id', 'desc');
+        } elseif ($sortBy === 'price_low') {
+            $query->orderBy('price_per_plate', 'asc');
+        } elseif ($sortBy === 'price_high') {
+            $query->orderBy('price_per_plate', 'desc');
+        } else {
+            $query->latest();
+        }
+        
+        $venues = $query->paginate($request->get('per_page', 12));
+        
+        return response()->json([
+            'success' => true,
+            'data' => $venues->through(fn($v) => $this->formatVenue($v)),
+            'meta' => [
+                'current_page' => $venues->currentPage(),
+                'total' => $venues->total(),
+                'per_page' => $venues->perPage(),
+            ]
+        ]);
+    }
+    
+    /**
+     * PUBLIC: Get popular locations with venue counts (for home page)
+     * GET /api/popular-locations
+     */
+    public function popularLocations()
+    {
+        // Get cities with active venue counts
+        $cityStats = Venue::where('status', 'active')
+            ->select('city', DB::raw('count(*) as venue_count'))
+            ->groupBy('city')
+            ->orderBy('venue_count', 'desc')
+            ->limit(6)
+            ->get();
+    
+        $result = [];
+        foreach ($cityStats as $stat) {
+            // Find the best venue in this city:
+            // 1. Most confirmed bookings
+            // 2. If tie, highest capacity
+            $bestVenue = Venue::where('status', 'active')
+                ->where('city', $stat->city)
+                ->withCount(['bookings as total_bookings' => function($query) {
+                    $query->where('status', 'confirmed'); // adjust status if needed
+                }])
+                ->orderBy('total_bookings', 'desc')
+                ->orderBy('capacity', 'desc')
+                ->first();
+    
+            // Use the primary_image of the best venue, or fallback to a default
+            $representativeImage = $bestVenue && $bestVenue->primary_image
+                ? $bestVenue->primary_image
+                : 'images/cities/default.jpg'; // you can store a default image in storage
+    
+            $result[] = [
+                'city'         => $stat->city,
+                'venue_count'  => $stat->venue_count,
+                'image'        => $representativeImage,
+                'best_venue'   => $bestVenue ? $bestVenue->name : null,
+                'best_bookings'=> $bestVenue ? ($bestVenue->total_bookings ?? 0) : 0,
+            ];
+        }
+    
+        return response()->json([
+            'best_location' => $result[0] ?? null,
+            'locations'     => $result,
+        ]);
+    }
+    
+    /**
+     * PUBLIC: Get hero slides (featured venues for homepage)
+     * GET /api/hero-slides
+     */
+    public function heroSlides()
+    {
+        // Get featured venues (you can add 'is_featured' column to venues table)
+        // For now, get latest 3 active venues with images
+        $venues = Venue::where('status', 'active')
+            ->whereNotNull('primary_image')
+            ->latest()
+            ->limit(3)
+            ->get();
+        
+        // Fallback slides if no venues exist
+        if ($venues->isEmpty()) {
+            return response()->json([
+                'slides' => [
+                    [
+                        'id' => 1,
+                        'image' => 'https://images.unsplash.com/photo-1519167758481-83f550bb49b3?q=80&w=2069&auto=format&fit=crop',
+                        'title' => 'Find the Perfect Wedding Hall',
+                        'subtitle' => 'Discover the most elegant party palaces in Nepal for your special day.',
+                    ],
+                    [
+                        'id' => 2,
+                        'image' => 'https://images.unsplash.com/photo-1505236858274-0959ac156d0f?q=80&w=2070&auto=format&fit=crop',
+                        'title' => 'Celebrate in Style',
+                        'subtitle' => 'Book spacious venues with premium amenities and catering.',
+                    ],
+                ]
+            ]);
+        }
+        
+        $slides = $venues->map(function($venue, $index) {
+            return [
+                'id' => $venue->id,
+                'image' => $venue->primary_image ?? $venue->images[0] ?? null,
+                'title' => $venue->name,
+                'subtitle' => "Located in {$venue->city} • Capacity: {$venue->capacity} guests • Starting from NPR {$venue->price_per_plate}/plate",
+                'venue_id' => $venue->id,
+            ];
+        });
+        
+        return response()->json(['slides' => $slides]);
+    }
+    
+    /**
+     * PUBLIC: Get venue statistics summary for homepage
+     * GET /api/stats-summary
+     */
+    public function statsSummary()
+    {
+        return response()->json([
+            'total_venues' => Venue::where('status', 'active')->count(),
+            'total_cities' => Venue::where('status', 'active')->distinct('city')->count('city'),
+            'total_capacity' => Venue::where('status', 'active')->sum('capacity'),
+            'avg_price' => round(Venue::where('status', 'active')->avg('price_per_plate'), 0),
+        ]);
     }
 }
