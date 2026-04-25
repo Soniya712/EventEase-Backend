@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\SavedVenue;
 use App\Models\Venue;
 use App\Models\User; 
 use Illuminate\Http\Request;
@@ -12,7 +13,7 @@ use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\DB;
-
+use App\Helpers\NotificationHelper;
 
 class VenueController extends Controller
 {
@@ -128,6 +129,8 @@ class VenueController extends Controller
                 'address' => $request->address,
                 'contact_phone' => $request->contact_phone,
                 'email' => $request->email,
+                'hall_cost' => (float) $request->hall_cost,   // <- new
+
                 'capacity' => (int) $request->capacity,
                 'price_per_plate' => (float) $request->price_per_plate,
                 'description' => $request->description,
@@ -177,6 +180,8 @@ class VenueController extends Controller
                 'amenities' => $request->has('amenities') ? $this->parseJsonField($request->amenities) : $venue->amenities,
                 'event_types' => $request->has('event_types') ? $this->parseJsonField($request->event_types) : $venue->event_types,
                 'images' => $existingImages,
+                'hall_cost' => $request->hall_cost ?? $venue->hall_cost,  // <- new
+
                 'primary_image' => $existingImages[0] ?? null,
                 'status' => 'pending', // Re-verify on edit
             ]);
@@ -207,8 +212,6 @@ class VenueController extends Controller
     public function publicShow($id)
     {
         $venue = Venue::with('user')->findOrFail($id);
-
-        // Logic: Only show if Active OR if requester is the Owner/Admin
         if ($venue->status !== 'active') {
             $user = Auth::guard('sanctum')->user();
             if (!$user || ($user->id !== $venue->user_id && $user->role !== 'admin')) {
@@ -216,13 +219,25 @@ class VenueController extends Controller
             }
         }
 
-        return response()->json($this->formatVenue($venue));
+        $data = $this->formatVenue($venue);
+        $user = Auth::guard('sanctum')->user();
+        $data['saved'] = false;
+        if ($user) {
+            $data['saved'] = SavedVenue::where('user_id', $user->id)
+                ->where('venue_id', $venue->id)
+                ->exists();
+        }
+        return response()->json($data);
     }
 
     public function approve($id)
     {
         $venue = Venue::findOrFail($id);
-        $venue->update(['status' => 'active']); 
+        $venue->update(['status' => 'active']);
+
+        // 🔔 Notify the owner that the venue is approved
+        NotificationHelper::venueApproved($venue->user_id, $venue->name);
+
         return response()->json(['message' => 'Venue approved!']);
     }
 
@@ -254,12 +269,15 @@ class VenueController extends Controller
             'name' => $venue->user->name ?? 'Venue Owner',
             'email' => $venue->user->email ?? 'Not available',
             'phone' => $venue->contact_phone ?? 'Not available',
+            
             'verified' => true,
             'response_time' => 'Within 24 hours'
         ];
 
         // 3. Ensure JSON fields are returned as arrays
         $data['amenities'] = $this->parseJsonField($venue->amenities);
+        $data['hall_cost'] = $venue->hall_cost;   // ensure it's present
+
         $data['event_types'] = $this->parseJsonField($venue->event_types);
 
         return $data;

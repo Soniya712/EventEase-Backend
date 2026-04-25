@@ -67,4 +67,5 @@ class Booking extends Model
             $this->payment_status = 'paid';
         }
     }
+    
 }

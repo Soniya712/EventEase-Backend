@@ -9,7 +9,9 @@ use App\Http\Controllers\Api\BookingController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\AdminDashboardController;
 use App\Http\Controllers\Api\KhaltiPaymentController;
+use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\PaymentController;
+use App\Http\Controllers\Api\SavedVenueController;
 
 /*
 |--------------------------------------------------------------------------
@@ -22,14 +24,13 @@ Route::post('/login', [AuthController::class, 'login']);
 Route::get('public/venues', [VenueController::class, 'publicIndex']);
 Route::get('public/venues/{id}', [VenueController::class, 'publicShow']);
 
-// Public routes (no authentication needed)
 Route::prefix('venues')->group(function () {
-    Route::get('/search', [VenueController::class, 'publicSearch']);          // Search with filters
-    Route::get('/popular-locations', [VenueController::class, 'popularLocations']); // Homepage locations
-    Route::get('/hero-slides', [VenueController::class, 'heroSlides']);       // Homepage hero slides
-    Route::get('/stats-summary', [VenueController::class, 'statsSummary']);   // Stats for homepage
-    Route::get('/', [VenueController::class, 'publicIndex']);                 // All venues (existing)
-    Route::get('/{id}', [VenueController::class, 'publicShow']);              // Single venue (existing)
+    Route::get('/search', [VenueController::class, 'publicSearch']);
+    Route::get('/popular-locations', [VenueController::class, 'popularLocations']);
+    Route::get('/hero-slides', [VenueController::class, 'heroSlides']);
+    Route::get('/stats-summary', [VenueController::class, 'statsSummary']);
+    Route::get('/', [VenueController::class, 'publicIndex']);
+    Route::get('/{id}', [VenueController::class, 'publicShow']);
 });
 
 /*
@@ -40,13 +41,17 @@ Route::prefix('venues')->group(function () {
 
 Route::middleware('auth:sanctum')->group(function () {
 
+    // Auth & Profile
     Route::get('/user', [AuthController::class, 'user']);
+    Route::get('/user/profile', [AuthController::class, 'profile']);
+    Route::post('/user/profile', [AuthController::class, 'updateProfile']);
     Route::post('/logout', [AuthController::class, 'logout']);
 
     // Customer Booking Routes
     Route::post('/bookings', [BookingController::class, 'store']);
     Route::get('/bookings/{id}', [BookingController::class, 'show']);
     Route::get('/my-bookings', [BookingController::class, 'userBookings']);
+    Route::get('/bookings/{id}/invoice', [BookingController::class, 'invoice']);
 
     // Customer Inquiry Routes
     Route::post('/venues/{venueId}/inquiries', [VenueInquiryController::class, 'store']);
@@ -54,6 +59,12 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/venues/{venueId}/inquiries', [VenueInquiryController::class, 'getVenueInquiries']);
     Route::put('/inquiries/{id}/status', [VenueInquiryController::class, 'updateStatus']);
     Route::get('/inquiries/stats', [VenueInquiryController::class, 'getStats']);
+
+    // Saved Venues Routes
+    Route::get('/user/saved-venues', [SavedVenueController::class, 'index']);
+    Route::post('/user/saved-venues/{venueId}', [SavedVenueController::class, 'save']);
+    Route::delete('/user/saved-venues/{venueId}', [SavedVenueController::class, 'unsave']);
+    Route::get('/user/payments', [BookingController::class, 'paymentHistory']);
 
     // Owner Routes
     Route::prefix('owner')->group(function () {
@@ -77,13 +88,25 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Payment initiation (requires auth)
     Route::post('/payment/initiate', [PaymentController::class, 'initiateEsewa']);
+
+    // Khalti Payment Routes
+    Route::post('/khalti-payment/initiate', [KhaltiPaymentController::class, 'initiate']);
+    Route::post('/khalti-payment/initiate-advance', [KhaltiPaymentController::class, 'initiate']);
+    Route::post('/khalti-payment/initiate-full', [KhaltiPaymentController::class, 'initiateFullPayment']);
+
+    // Notifications
+    Route::prefix('notifications')->group(function () {
+        Route::get('/', [NotificationController::class, 'index']);
+        Route::get('/unread-count', [NotificationController::class, 'unreadCount']);
+        Route::post('/{id}/read', [NotificationController::class, 'markAsRead']);
+        Route::post('/mark-all-read', [NotificationController::class, 'markAllAsRead']);
+    });
 });
 
-// eSewa callbacks – MUST be public (no auth)
+// eSewa callbacks (public)
 Route::any('/payment/esewa/success', [PaymentController::class, 'esewaSuccess'])->name('esewa.success');
 Route::any('/payment/esewa/failure', [PaymentController::class, 'esewaFailure'])->name('esewa.failure');
 
-Route::post('/khalti-payment/initiate', [KhaltiPaymentController::class, 'initiate'])->middleware('auth:sanctum');
+// Khalti verification endpoints (public)
 Route::any('/khalti-payment/verify', [KhaltiPaymentController::class, 'verify']);
-Route::post('/khalti-payment/initiate-full', [KhaltiPaymentController::class, 'initiateFullPayment'])->middleware('auth:sanctum');
-Route::get('/khalti-payment/verify-full', [KhaltiPaymentController::class, 'verifyFullPayment']);
+Route::any('/khalti-payment/verify-full', [KhaltiPaymentController::class, 'verifyFullPayment']);

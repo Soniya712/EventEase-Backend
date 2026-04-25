@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Helpers\NotificationHelper;
 use App\Http\Controllers\Controller;
 use App\Models\Booking;
 use Illuminate\Http\Request;
@@ -118,6 +119,12 @@ class KhaltiPaymentController extends Controller
             $booking->advance_paid_at = now(); // ✅ save correct field
             $booking->payment_status = ($remainingDue > 0) ? 'partial' : 'paid';
             $booking->save();
+            NotificationHelper::advancePaymentReceived(
+                $booking->user_id,
+                $booking->id,
+                $request->amount,
+                $booking->venue->name
+            );
 
             return redirect(env('FRONTEND_URL') . '/my-bookings?payment=success');
         } catch (\Exception $e) {
@@ -180,6 +187,13 @@ class KhaltiPaymentController extends Controller
             }
 
             $booking->save();
+            NotificationHelper::remainingPaymentReceived(
+                $booking->user_id,
+                $booking->id,
+                $request->amount,
+                $booking->venue->name
+            );
+
         }
 
         return redirect(env('FRONTEND_URL') . '/my-bookings?payment=success');

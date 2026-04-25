@@ -5,8 +5,10 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Booking;
 use App\Models\Venue;
+use App\Helpers\NotificationHelper;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Storage;
 
 class BookingController extends Controller
 {
@@ -21,18 +23,14 @@ class BookingController extends Controller
             'guest_count' => 'required|integer|min:1',
             'event_type' => 'required|string',
         ]);
-        // Get the venue by ID
+
         $venue = Venue::find($request->venue_id);
 
-        // Calculate total price based on guest count
-        // $totalPrice = $venue->price_per_plate * $request->guest_count;
-
-        // Check if the venue is already booked/confirmed for that specific date
+        // Check if venue is already booked for that date
         $isBooked = Booking::where('venue_id', $request->venue_id)
             ->where('event_date', $request->event_date)
             ->where('status', 'confirmed')
             ->exists();
-
 
         if ($isBooked) {
             return response()->json(['message' => 'This venue is already booked for the selected date.'], 422);
@@ -49,10 +47,82 @@ class BookingController extends Controller
             'status' => 'pending',
         ]);
 
+        // 🔔 Notify venue owner
+        NotificationHelper::newBookingToOwner(
+            $venue->user_id,
+            $booking->id,
+            Auth::user()->name,
+            $venue->name
+        );
+
         return response()->json([
             'message' => 'Booking request sent successfully!',
             'booking' => $booking
         ], 201);
+    }
+
+    /**
+     * USER: Get payment history (consolidated from bookings)
+     */
+    public function paymentHistory()
+    {
+        $user = Auth::user();
+        $bookings = Booking::where('user_id', $user->id)
+            ->with('venue')
+            ->latest()
+            ->get();
+
+        $payments = [];
+
+        foreach ($bookings as $booking) {
+            // Advance payment
+            if ($booking->advance_paid > 0 && $booking->advance_paid_at) {
+                $payments[] = [
+                    'id'             => $booking->id . '-advance',
+                    'booking_id'     => $booking->id,
+                    'amount'         => (float) $booking->advance_paid,
+                    'type'           => 'advance',
+                    'status'         => 'paid',
+                    'payment_method' => 'Khalti',
+                    'transaction_id' => $booking->advance_transaction_id ?? 'N/A',
+                    'paid_at'        => $booking->advance_paid_at,
+                    'created_at'     => $booking->advance_paid_at,
+                    'booking'        => [
+                        'id'          => $booking->id,
+                        'booking_id'  => $booking->booking_id ?? 'BK-' . $booking->id,
+                        'venue_name'  => $booking->venue->name,
+                        'event_date'  => $booking->event_date->toDateString(),
+                        'venue_city'  => $booking->venue->city,
+                    ],
+                ];
+            }
+
+            // Final payment (if remaining_due == 0 and advance was less than total)
+            if ($booking->remaining_due == 0 && $booking->advance_paid > 0 && $booking->advance_paid < $booking->total_amount) {
+                $finalAmount = $booking->total_amount - $booking->advance_paid;
+                $payments[] = [
+                    'id'             => $booking->id . '-final',
+                    'booking_id'     => $booking->id,
+                    'amount'         => (float) $finalAmount,
+                    'type'           => 'remaining',
+                    'status'         => 'paid',
+                    'payment_method' => 'Khalti',
+                    'transaction_id' => 'FINAL-' . $booking->id,
+                    'paid_at'        => $booking->updated_at->toISOString(),
+                    'created_at'     => $booking->updated_at->toISOString(),
+                    'booking'        => [
+                        'id'          => $booking->id,
+                        'booking_id'  => $booking->booking_id ?? 'BK-' . $booking->id,
+                        'venue_name'  => $booking->venue->name,
+                        'event_date'  => $booking->event_date->toDateString(),
+                        'venue_city'  => $booking->venue->city,
+                    ],
+                ];
+            }
+        }
+
+        usort($payments, fn($a, $b) => strtotime($b['paid_at']) - strtotime($a['paid_at']));
+        return response()->json($payments);
     }
 
     /**
@@ -61,21 +131,20 @@ class BookingController extends Controller
     public function userBookings()
     {
         $bookings = Booking::where('user_id', Auth::id())
-            ->with('venue') // Load venue details (name, city, address, primary_image)
+            ->with('venue')
             ->latest()
             ->get()
             ->map(function ($booking) {
-                // We map the data to match the Frontend Interface exactly
                 return [
                     'id' => $booking->id,
-                    'booking_id' => 'EVT-' . str_pad($booking->id, 5, '0', STR_PAD_LEFT), // Generates EVT-00001
+                    'booking_id' => 'EVT-' . str_pad($booking->id, 5, '0', STR_PAD_LEFT),
                     'venue_id' => $booking->venue_id,
                     'venue_name' => $booking->venue->name,
                     'venue_image' => $booking->venue->primary_image,
                     'venue_city' => $booking->venue->city,
                     'venue_address' => $booking->venue->address,
                     'event_date' => $booking->event_date,
-                    'event_time' => $booking->shift, // Mapping 'shift' (morning/day/evening) to event_time
+                    'event_time' => $booking->shift,
                     'guest_count' => $booking->guest_count,
                     'total_amount' => (float)$booking->total_amount,
                     'status' => $booking->status,
@@ -102,13 +171,9 @@ class BookingController extends Controller
      */
     public function ownerBookings()
     {
-        // Fetches bookings where the related venue's user_id matches the logged-in owner
         $bookings = Booking::whereHas('venue', function ($query) {
             $query->where('user_id', Auth::id());
-        })
-            ->with(['venue', 'user']) // user is the customer who booked
-            ->latest()
-            ->get();
+        })->with(['venue', 'user'])->latest()->get();
 
         return response()->json($bookings);
     }
@@ -118,37 +183,86 @@ class BookingController extends Controller
      */
     public function updateStatus(Request $request, $id)
     {
-        // $request->validate([
-        //     'status' => 'required|in:confirmed,cancelled,completed'
-        // ]);
-
-        // Find booking only if it belongs to a venue owned by the current user
         $booking = Booking::whereHas('venue', function ($query) {
             $query->where('user_id', Auth::id());
         })->findOrFail($id);
 
-        $isConfirmed = $request->status === 'confirmed';
+        $oldStatus = $booking->status;
+        $newStatus = $request->status;
+        $isConfirmed = $newStatus === 'confirmed';
+
         $booking->update([
-            'status' => $request->status,
-            'confirmation_date' => $isConfirmed && !$booking->confirmation_date
-                ? now()
-                : $booking->confirmation_date,
-            'advance_payment_date' => $isConfirmed && !$booking->advance_payment_date
-                ? now()->addDays(7)
-                : $booking->advance_payment_date,
+            'status' => $newStatus,
+            'confirmation_date' => $isConfirmed && !$booking->confirmation_date ? now() : $booking->confirmation_date,
+            'advance_payment_date' => $isConfirmed && !$booking->advance_payment_date ? now()->addDays(7) : $booking->advance_payment_date,
         ]);
 
+        // 🔔 Notify the customer about the status change
+        NotificationHelper::bookingStatusToCustomer(
+            $booking->user_id,
+            $booking->id,
+            $newStatus,
+            $booking->venue->name
+        );
 
         return response()->json([
-            'message' => 'Booking status updated to ' . $request->status,
+            'message' => 'Booking status updated to ' . $newStatus,
             'booking' => $booking
         ]);
     }
 
-
+    /**
+     * CUSTOMER: Show a single booking.
+     */
     public function show($id)
     {
         $booking = Booking::where('user_id', auth()->id())->findOrFail($id);
         return response()->json($booking);
+    }
+
+    /**
+     * CUSTOMER: Get invoice data (for invoice page)
+     */
+    public function invoice($id)
+    {
+        $booking = Booking::with('venue')
+            ->where('user_id', auth()->id())
+            ->findOrFail($id);
+
+        $payments = [];
+        if ($booking->advance_paid > 0 && $booking->advance_paid_at) {
+            $payments[] = [
+                'id' => $booking->id . '-advance',
+                'amount' => (float) $booking->advance_paid,
+                'type' => 'advance',
+                'status' => 'paid',
+                'transaction_id' => $booking->advance_transaction_id ?? 'N/A',
+                'paid_at' => $booking->advance_paid_at,
+            ];
+        }
+
+        return response()->json([
+            'id' => $booking->id,
+            'booking_id' => $booking->booking_id ?? 'BK-' . $booking->id,
+            'venue_id' => $booking->venue_id,
+            'event_date' => $booking->event_date->toDateString(),
+            'guest_count' => $booking->guest_count,
+            'total_amount' => (float) $booking->total_amount,
+            'advance_paid' => (float) $booking->advance_paid,
+            'remaining_due' => (float) $booking->remaining_due,
+            'status' => $booking->status,
+            'payment_status' => $booking->payment_status,
+            'created_at' => $booking->created_at->toISOString(),
+            'venue' => [
+                'id' => $booking->venue->id,
+                'name' => $booking->venue->name,
+                'city' => $booking->venue->city,
+                'address' => $booking->venue->address,
+                'price_per_plate' => (float) $booking->venue->price_per_plate,
+                'hall_cost' => (float) $booking->venue->hall_cost,
+                'primary_image' => $booking->venue->primary_image,
+            ],
+            'payments' => $payments,
+        ]);
     }
 }

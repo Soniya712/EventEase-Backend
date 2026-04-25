@@ -30,7 +30,8 @@ class Venue extends Model
         'images',
         'primary_image',
         'status',
-        'owner_id'
+        'owner_id',
+        'hall_cost',
     ];
 
     protected $casts = [
