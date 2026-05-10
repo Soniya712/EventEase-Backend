@@ -80,6 +80,7 @@ Route::middleware('auth:sanctum')->group(function () {
     // Admin Routes
     Route::prefix('admin')->group(function () {
         Route::get('/dashboard-stats', [AdminDashboardController::class, 'index']);
+        Route::get('/venues', [VenueController::class, 'adminVenues']);
         Route::get('/venues/approvals', [VenueController::class, 'adminApprovals']);
         Route::post('/venues/{id}/approve', [VenueController::class, 'approve']);
         Route::post('/venues/{id}/reject', [VenueController::class, 'reject']);

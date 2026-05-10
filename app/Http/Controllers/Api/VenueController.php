@@ -493,4 +493,32 @@ class VenueController extends Controller
             'avg_price' => round(Venue::where('status', 'active')->avg('price_per_plate'), 0),
         ]);
     }
+    /**
+ * ADMIN: Get all venues with optional status filter
+ * GET /api/admin/venues?status=pending|active|rejected
+ */
+public function adminVenues(Request $request)
+{
+    $query = Venue::with('user')->latest();
+
+    if ($request->has('status') && in_array($request->status, ['pending', 'active', 'rejected'])) {
+        $query->where('status', $request->status);
+    }
+
+    $venues = $query->get();
+
+    // Also return counts for each status (for summary cards)
+    $counts = [
+        'total' => Venue::count(),
+        'pending' => Venue::where('status', 'pending')->count(),
+        'active' => Venue::where('status', 'active')->count(),
+        'rejected' => Venue::where('status', 'rejected')->count(),
+    ];
+
+    return response()->json([
+        'success' => true,
+        'data' => $venues->map(fn($venue) => $this->formatAdminVenue($venue)),
+        'counts' => $counts,
+    ]);
+}
 }
