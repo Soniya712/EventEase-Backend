@@ -9,6 +9,8 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 use Illuminate\Support\Facades\Storage;
+use Laravel\Socialite\Facades\Socialite;
+use Illuminate\Support\Facades\Log;
 
 class AuthController extends Controller
 {
@@ -84,7 +86,7 @@ class AuthController extends Controller
         ]);
     }
 
-    // ✅ GET FULL PROFILE (for profile page)
+    // GET FULL PROFILE (for profile page)
     public function profile(Request $request)
     {
         $user = $request->user();
@@ -99,7 +101,7 @@ class AuthController extends Controller
         ]);
     }
 
-    // ✅ UPDATE PROFILE (name, email, phone, avatar)
+    // UPDATE PROFILE (name, email, phone, avatar)
     public function updateProfile(Request $request)
     {
         $user = $request->user();
@@ -108,19 +110,16 @@ class AuthController extends Controller
             'name' => 'required|string|max:255',
             'email' => 'required|email|unique:users,email,' . $user->id,
             'phone' => 'nullable|string|max:20',
-            'avatar' => 'nullable|image|max:2048', // max 2MB
+            'avatar' => 'nullable|image|max:2048',
         ];
 
         $validated = $request->validate($rules);
 
-        // Update basic fields
         $user->name = $validated['name'];
         $user->email = $validated['email'];
         $user->phone = $validated['phone'] ?? $user->phone;
 
-        // Handle avatar upload
         if ($request->hasFile('avatar')) {
-            // Delete old avatar if exists
             if ($user->avatar && Storage::disk('public')->exists($user->avatar)) {
                 Storage::disk('public')->delete($user->avatar);
             }
@@ -141,6 +140,79 @@ class AuthController extends Controller
                 'created_at' => $user->created_at,
             ],
             'message' => 'Profile updated successfully'
+        ]);
+    }
+
+    // GOOGLE LOGIN
+    public function googleLogin(Request $request)
+    {
+        // Validate either code or access_token is present
+        $request->validate([
+            'access_token' => 'sometimes|required_without:code|string',
+            'code'         => 'sometimes|required_without:access_token|string',
+        ]);
+
+        try {
+            if ($request->has('access_token')) {
+                $googleUser = Socialite::driver('google')->userFromToken($request->access_token);
+            } else {
+                $googleUser = Socialite::driver('google')->stateless()->user();
+            }
+        } catch (\Exception $e) {
+            Log::error('Google login error', ['message' => $e->getMessage()]);
+            return response()->json([
+                'error' => 'Google authentication failed',
+                'details' => $e->getMessage()
+            ], 401);
+        }
+
+        // First, try to find user by email (existing local account)
+        $user = User::where('email', $googleUser->getEmail())->first();
+
+        if ($user) {
+            // User exists by email – link Google account if not already linked
+            if (!$user->provider_id) {
+                $user->provider_id = $googleUser->getId();
+                $user->provider_name = 'google';
+                $user->avatar = $googleUser->getAvatar() ?? $user->avatar;
+                $user->save();
+            }
+        } else {
+            // No user with this email – create new one
+            $user = User::create([
+                'name'          => $googleUser->getName(),
+                'email'         => $googleUser->getEmail(),
+                'avatar'        => $googleUser->getAvatar(),
+                'provider_id'   => $googleUser->getId(),
+                'provider_name' => 'google',
+                'password'      => null,
+            ]);
+
+            // Assign default role
+            $user->assignRole('customer');
+        }
+
+        // Ensure user has at least one role (safety fallback)
+        if (!$user->hasAnyRole(['admin', 'owner', 'customer'])) {
+            $user->assignRole('customer');
+        }
+
+        // Generate Sanctum token
+        $token = $user->createToken('google-auth')->plainTextToken;
+        $role = $user->getRoleNames()->first();
+
+        $redirectTo = match ($role) {
+            'admin' => '/admin/dashboard',
+            'owner' => '/owner/dashboard',
+            default => '/dashboard',
+        };
+
+        return response()->json([
+            'token'       => $token,
+            'user'        => $user,
+            'role'        => $role,
+            'redirect_to' => $redirectTo,
+            'message'     => 'Google login successful',
         ]);
     }
 }

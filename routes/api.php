@@ -21,6 +21,7 @@ use App\Http\Controllers\Api\SavedVenueController;
 
 Route::post('/register', [AuthController::class, 'register']);
 Route::post('/login', [AuthController::class, 'login']);
+Route::post('/auth/google', [AuthController::class, 'googleLogin']);
 Route::get('public/venues', [VenueController::class, 'publicIndex']);
 Route::get('public/venues/{id}', [VenueController::class, 'publicShow']);
 
@@ -46,6 +47,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/user/profile', [AuthController::class, 'profile']);
     Route::post('/user/profile', [AuthController::class, 'updateProfile']);
     Route::post('/logout', [AuthController::class, 'logout']);
+
 
     // Customer Booking Routes
     Route::post('/bookings', [BookingController::class, 'store']);
