@@ -18,10 +18,16 @@ class NotificationController extends Controller
         return response()->json($notifications);
     }
 
+    public function show($id)
+    {
+        $notification = Notification::where('user_id', Auth::id())->findOrFail($id);
+        return response()->json($notification);
+    }
+
     public function unreadCount()
     {
         $count = Notification::where('user_id', Auth::id())
-            ->where('is_read','=', 0)
+            ->where('is_read', 0)
             ->count();
 
         return response()->json(['count' => $count]);
@@ -29,8 +35,7 @@ class NotificationController extends Controller
 
     public function markAsRead($id)
     {
-        $notification = Notification::where('user_id', Auth::id())
-            ->findOrFail($id);
+        $notification = Notification::where('user_id', Auth::id())->findOrFail($id);
         $notification->markAsRead();
         return response()->json(['message' => 'Marked as read']);
     }

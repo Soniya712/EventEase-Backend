@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Venue;
 use App\Models\VenueInquiry;
+use App\Models\Notification;
 use App\Mail\VenueInquiryConfirmation;
 use App\Mail\VenueInquiryNotification;
 use App\Mail\VenueInquiryReplyNotification;
@@ -15,16 +16,11 @@ use Illuminate\Support\Facades\Log;
 
 class VenueInquiryController extends Controller
 {
-    /**
-     * Store a new venue inquiry
-     */
     public function store(Request $request, $venueId)
     {
         try {
-            // Find the venue
             $venue = Venue::findOrFail($venueId);
 
-            // Validate the request
             $validator = Validator::make($request->all(), [
                 'full_name' => 'required|string|max:255',
                 'contact' => 'required|string|max:20',
@@ -40,7 +36,6 @@ class VenueInquiryController extends Controller
                 ], 422);
             }
 
-            // Create the inquiry
             $inquiry = VenueInquiry::create([
                 'venue_id' => $venue->id,
                 'user_id' => auth()->id() ?? null,
@@ -51,16 +46,30 @@ class VenueInquiryController extends Controller
                 'status' => 'pending'
             ]);
 
-            // Send email confirmation to user
+            // Send emails
             try {
                 Mail::to($inquiry->email)->send(new VenueInquiryConfirmation($inquiry, $venue));
-                
-                // Send notification to venue owner
                 if ($venue->owner && $venue->owner->email) {
                     Mail::to($venue->owner->email)->send(new VenueInquiryNotification($inquiry, $venue));
                 }
             } catch (\Exception $e) {
-                Log::error('Failed to send inquiry email: ' . $e->getMessage());
+                Log::error('Email sending failed: ' . $e->getMessage());
+            }
+
+            // 🔔 Notify venue owner
+            if ($venue->owner) {
+                Notification::create([
+                    'user_id' => $venue->owner->id,
+                    'type' => 'new_inquiry',
+                    'title' => 'New Venue Enquiry',
+                    'message' => "{$inquiry->full_name} sent an enquiry for {$venue->name}",
+                    'data' => [
+                        'inquiry_id' => $inquiry->id,
+                        'venue_id' => $venue->id,
+                        'role' => 'owner',
+                    ],
+                    'is_read' => false,
+                ]);
             }
 
             return response()->json([
@@ -68,211 +77,57 @@ class VenueInquiryController extends Controller
                 'message' => 'Inquiry submitted successfully',
                 'data' => $inquiry
             ], 201);
-            
         } catch (\Exception $e) {
-            Log::error('Error storing inquiry: ' . $e->getMessage());
+            Log::error('Store inquiry error: ' . $e->getMessage());
             return response()->json([
                 'success' => false,
-                'message' => 'Failed to submit inquiry: ' . $e->getMessage()
+                'message' => 'Failed to submit inquiry'
             ], 500);
         }
     }
 
-    /**
-     * Get inquiries for a specific venue (Venue Owner)
-     */
-    public function getVenueInquiries(Request $request, $venueId)
-    {
-        try {
-            $user = auth()->user();
-            
-            // Check if user is authenticated
-            if (!$user) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Unauthenticated - Please login to view inquiries'
-                ], 401);
-            }
-            
-            // Find the venue
-            $venue = Venue::findOrFail($venueId);
-            
-            // Debug: Log the user and venue info
-            Log::info('Checking venue inquiry access', [
-                'user_id' => $user->id,
-                'user_email' => $user->email,
-                'user_roles' => $user->getRoleNames(),
-                'venue_id' => $venue->id,
-                'venue_owner_id' => $venue->owner_id,
-                'is_admin' => $user->hasRole('admin'),
-                'is_owner' => $user->hasRole('owner'),
-                'owns_venue' => $user->id === $venue->owner_id
-            ]);
-            
-            // Check if user is venue owner or admin
-            $isAuthorized = false;
-            
-            // Check if user has admin role using Spatie
-            if ($user->hasRole('admin')) {
-                $isAuthorized = true;
-            }
-            // Check if user is the venue owner
-            elseif ($user->id === $venue->owner_id) {
-                $isAuthorized = true;
-            }
-            // Check if user has owner role and owns this venue
-            elseif ($user->hasRole('owner') && $user->id === $venue->owner_id) {
-                $isAuthorized = true;
-            }
-            
-            if (!$isAuthorized) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Unauthorized - You do not have permission to view these inquiries',
-                    'debug' => [
-                        'user_id' => $user->id,
-                        'venue_owner_id' => $venue->owner_id,
-                        'user_roles' => $user->getRoleNames()->toArray(),
-                        'is_admin' => $user->hasRole('admin'),
-                        'is_owner' => $user->hasRole('owner')
-                    ]
-                ], 403);
-            }
-
-            $inquiries = VenueInquiry::where('venue_id', $venueId)
-                ->with('user')
-                ->orderBy('created_at', 'desc')
-                ->paginate($request->get('per_page', 15));
-
-            return response()->json([
-                'success' => true,
-                'data' => $inquiries
-            ]);
-            
-        } catch (\Exception $e) {
-            Log::error('Error fetching venue inquiries: ' . $e->getMessage());
-            return response()->json([
-                'success' => false,
-                'message' => 'Failed to fetch inquiries: ' . $e->getMessage()
-            ], 500);
-        }
-    }
-
-    /**
-     * Get all inquiries for venues owned by the authenticated owner
-     */
     public function getOwnerAllInquiries(Request $request)
     {
-        try {
-            $user = auth()->user();
-            
-            if (!$user) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Unauthenticated'
-                ], 401);
-            }
-    
-            // Only owner allowed
-            if (!$user->hasRole('owner')) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Unauthorized - Only venue owners can view inquiries'
-                ], 403);
-            }
-    
-            $perPage = $request->get('per_page', 15);
-    
-            // 🔥 CORE LOGIC → Only owner's venue inquiries
-            $inquiries = VenueInquiry::whereHas('venue', function ($query) use ($user) {
-                    $query->where('owner_id', $user->id);
-                })
-                ->with(['venue', 'user'])
-                ->latest()
-                ->paginate($perPage);
-    
-            return response()->json([
-                'success' => true,
-                'data' => $inquiries
-            ]);
-            
-        } catch (\Exception $e) {
-            \Log::error('Error fetching owner inquiries: ' . $e->getMessage());
-    
-            return response()->json([
-                'success' => false,
-                'message' => 'Failed to fetch inquiries'
-            ], 500);
+        $user = auth()->user();
+        if (!$user || !$user->hasRole('owner')) {
+            return response()->json(['success' => false, 'message' => 'Unauthorized'], 403);
         }
+
+        $perPage = $request->get('per_page', 15);
+        $inquiries = VenueInquiry::whereHas('venue', fn($q) => $q->where('owner_id', $user->id))
+            ->with(['venue', 'user'])
+            ->latest()
+            ->paginate($perPage);
+
+        return response()->json(['success' => true, 'data' => $inquiries]);
     }
 
-    /**
-     * Get user's inquiries
-     */
     public function getUserInquiries(Request $request)
     {
-        try {
-            $user = auth()->user();
-            
-            if (!$user) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Unauthenticated'
-                ], 401);
-            }
-            
-            $inquiries = VenueInquiry::where('user_id', $user->id)
-                ->with('venue')
-                ->orderBy('created_at', 'desc')
-                ->paginate($request->get('per_page', 15));
-
-            return response()->json([
-                'success' => true,
-                'data' => $inquiries
-            ]);
-            
-        } catch (\Exception $e) {
-            Log::error('Error fetching user inquiries: ' . $e->getMessage());
-            return response()->json([
-                'success' => false,
-                'message' => 'Failed to fetch inquiries'
-            ], 500);
+        $user = auth()->user();
+        if (!$user) {
+            return response()->json(['success' => false, 'message' => 'Unauthenticated'], 401);
         }
+
+        $inquiries = VenueInquiry::where('user_id', $user->id)
+            ->with('venue')
+            ->latest()
+            ->paginate($request->get('per_page', 15));
+
+        return response()->json(['success' => true, 'data' => $inquiries]);
     }
 
-    /**
-     * Update inquiry status (Venue Owner/Admin)
-     */
     public function updateStatus(Request $request, $id)
     {
         try {
             $inquiry = VenueInquiry::findOrFail($id);
             $venue = $inquiry->venue;
             $user = auth()->user();
-            
-            if (!$user) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Unauthenticated'
-                ], 401);
-            }
-            
-            // Check if user is venue owner or admin
-            $isAuthorized = false;
-            
-            if ($user->hasRole('admin')) {
-                $isAuthorized = true;
-            } elseif ($user->id === $venue->owner_id) {
-                $isAuthorized = true;
-            } elseif ($user->hasRole('owner') && $user->id === $venue->owner_id) {
-                $isAuthorized = true;
-            }
-            
-            if (!$isAuthorized) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Unauthorized - You do not have permission to update this inquiry'
-                ], 403);
+
+            // Authorization: only venue owner or admin
+            $isOwner = $user && ($user->id === $venue->owner_id || $user->hasRole('admin'));
+            if (!$isOwner) {
+                return response()->json(['success' => false, 'message' => 'Unauthorized'], 403);
             }
 
             $validator = Validator::make($request->all(), [
@@ -281,95 +136,74 @@ class VenueInquiryController extends Controller
             ]);
 
             if ($validator->fails()) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Validation failed',
-                    'errors' => $validator->errors()
-                ], 422);
+                return response()->json(['success' => false, 'errors' => $validator->errors()], 422);
             }
 
             $updateData = ['status' => $request->status];
-            
             if ($request->status === 'replied' && $request->admin_reply) {
                 $updateData['admin_reply'] = $request->admin_reply;
                 $updateData['replied_at'] = now();
-                
-                // Send email notification about reply
+
+                // Send email to customer
                 try {
                     Mail::to($inquiry->email)->send(new VenueInquiryReplyNotification($inquiry, $venue));
                 } catch (\Exception $e) {
-                    Log::error('Failed to send reply email: ' . $e->getMessage());
+                    Log::error('Reply email failed: ' . $e->getMessage());
+                }
+
+                // 🔔 Notify the customer (if they have an account)
+                if ($inquiry->user_id) {
+                    Notification::create([
+                        'user_id' => $inquiry->user_id,
+                        'type' => 'inquiry_reply',
+                        'title' => 'Reply to Your Enquiry',
+                        'message' => "The owner of {$venue->name} replied to your enquiry.",
+                        'data' => [
+                            'inquiry_id' => $inquiry->id,
+                            'venue_id' => $venue->id,
+                            'role' => 'customer',
+                        ],
+                        'is_read' => false,
+                    ]);
                 }
             }
-            
-            $inquiry->update($updateData);
 
-            return response()->json([
-                'success' => true,
-                'message' => 'Inquiry updated successfully',
-                'data' => $inquiry
-            ]);
-            
+            $inquiry->update($updateData);
+            return response()->json(['success' => true, 'message' => 'Inquiry updated']);
         } catch (\Exception $e) {
-            Log::error('Error updating inquiry status: ' . $e->getMessage());
-            return response()->json([
-                'success' => false,
-                'message' => 'Failed to update inquiry: ' . $e->getMessage()
-            ], 500);
+            Log::error('Update status error: ' . $e->getMessage());
+            return response()->json(['success' => false, 'message' => 'Update failed'], 500);
         }
     }
 
-    /**
-     * Get inquiry statistics for dashboard
-     */
+    public function showForOwner($id)
+    {
+        $inquiry = VenueInquiry::whereHas('venue', fn($q) => $q->where('owner_id', auth()->id()))->findOrFail($id);
+        return response()->json($inquiry);
+    }
+
+    public function showForCustomer($id)
+    {
+        $inquiry = VenueInquiry::where('user_id', auth()->id())->findOrFail($id);
+        return response()->json($inquiry);
+    }
+
     public function getStats(Request $request)
     {
-        try {
-            $user = auth()->user();
-            
-            if (!$user) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Unauthenticated'
-                ], 401);
-            }
-            
-            if ($user->hasRole('admin')) {
-                // Admin sees all inquiries stats
-                $total = VenueInquiry::count();
-                $pending = VenueInquiry::where('status', 'pending')->count();
-                $replied = VenueInquiry::where('status', 'replied')->count();
-                $completed = VenueInquiry::where('status', 'completed')->count();
-            } elseif ($user->hasRole('owner')) {
-                // Owner only sees inquiries for their venues
-                $venues = Venue::where('owner_id', $user->id)->pluck('id');
-                $total = VenueInquiry::whereIn('venue_id', $venues)->count();
-                $pending = VenueInquiry::whereIn('venue_id', $venues)->where('status', 'pending')->count();
-                $replied = VenueInquiry::whereIn('venue_id', $venues)->where('status', 'replied')->count();
-                $completed = VenueInquiry::whereIn('venue_id', $venues)->where('status', 'completed')->count();
-            } else {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Unauthorized'
-                ], 403);
-            }
-            
-            return response()->json([
-                'success' => true,
-                'data' => [
-                    'total' => $total,
-                    'pending' => $pending,
-                    'replied' => $replied,
-                    'completed' => $completed
-                ]
-            ]);
-            
-        } catch (\Exception $e) {
-            Log::error('Error fetching inquiry stats: ' . $e->getMessage());
-            return response()->json([
-                'success' => false,
-                'message' => 'Failed to fetch statistics'
-            ], 500);
+        $user = auth()->user();
+        if (!$user) return response()->json(['success' => false, 'message' => 'Unauthenticated'], 401);
+
+        if ($user->hasRole('admin')) {
+            $pending = VenueInquiry::where('status', 'pending')->count();
+            $total = VenueInquiry::count();
+        } elseif ($user->hasRole('owner')) {
+            $venueIds = Venue::where('owner_id', $user->id)->pluck('id');
+            $pending = VenueInquiry::whereIn('venue_id', $venueIds)->where('status', 'pending')->count();
+            $total = VenueInquiry::whereIn('venue_id', $venueIds)->count();
+        } else {
+            return response()->json(['success' => false, 'message' => 'Unauthorized'], 403);
         }
+
+        return response()->json(['success' => true, 'data' => ['total' => $total, 'pending' => $pending]]);
     }
 }
