@@ -31,6 +31,7 @@ class Venue extends Model
         'primary_image',
         'status',
         'owner_id',
+        'documents',
         'hall_cost',
     ];
 
@@ -38,6 +39,7 @@ class Venue extends Model
         'amenities' => 'array',
         'event_types' => 'array',
         'images' => 'array',
+        'documents'=> 'array',
         'capacity' => 'integer',
         'price_per_plate' => 'float',
     ];

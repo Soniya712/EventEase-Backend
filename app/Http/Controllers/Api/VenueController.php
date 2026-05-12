@@ -104,48 +104,55 @@ class VenueController extends Controller
      * OWNER: Create venue
      */
     public function store(Request $request)
-    {
-        $request->validate([
-            'name' => 'required|string',
-            'city' => 'required|string',
-            'contact_phone' => 'required|string',
+{
+    $request->validate([
+        'name' => 'required|string',
+        'city' => 'required|string',
+        'contact_phone' => 'required|string',
+    ]);
+
+    try {
+        $imagePaths = [];
+        if ($request->hasFile('new_images')) {
+            foreach ($request->file('new_images') as $image) {
+                $imagePaths[] = $image->store('venues', 'public');
+            }
+        }
+
+        $documentPaths = [];
+        if ($request->hasFile('new_documents')) {
+            foreach ($request->file('new_documents') as $doc) {
+                $documentPaths[] = $doc->store('venues/documents', 'public');
+            }
+        }
+
+        $venue = Venue::create([
+            'user_id' => Auth::id(),
+            'owner_id' => Auth::id(),
+            'name' => $request->name,
+            'slug' => Str::slug($request->name) . '-' . uniqid(),
+            'city' => $request->city,
+            'state' => $request->state,
+            'address' => $request->address,
+            'contact_phone' => $request->contact_phone,
+            'email' => $request->email,
+            'hall_cost' => (float) $request->hall_cost,
+            'capacity' => (int) $request->capacity,
+            'price_per_plate' => (float) $request->price_per_plate,
+            'description' => $request->description,
+            'amenities' => $this->parseJsonField($request->amenities),
+            'event_types' => $this->parseJsonField($request->event_types),
+            'images' => $imagePaths,
+            'documents' => $documentPaths,
+            'primary_image' => $imagePaths[0] ?? null,
+            'status' => 'pending',
         ]);
 
-        try {
-            $imagePaths = [];
-            if ($request->hasFile('new_images')) {
-                foreach ($request->file('new_images') as $image) {
-                    $imagePaths[] = $image->store('venues', 'public');
-                }
-            }
-
-            $venue = Venue::create([
-                'user_id' => Auth::id(),
-                'owner_id'=>Auth::id(),
-                'name' => $request->name,
-                'slug' => Str::slug($request->name) . '-' . uniqid(),
-                'city' => $request->city,
-                'state' => $request->state,
-                'address' => $request->address,
-                'contact_phone' => $request->contact_phone,
-                'email' => $request->email,
-                'hall_cost' => (float) $request->hall_cost,   // <- new
-
-                'capacity' => (int) $request->capacity,
-                'price_per_plate' => (float) $request->price_per_plate,
-                'description' => $request->description,
-                'amenities' => $this->parseJsonField($request->amenities),
-                'event_types' => $this->parseJsonField($request->event_types),
-                'images' => $imagePaths,
-                'primary_image' => $imagePaths[0] ?? null,
-                'status' => 'pending',
-            ]);
-
-            return response()->json($this->formatVenue($venue), 201);
-        } catch (\Exception $e) {
-            return response()->json(['message' => 'Create failed'], 500);
-        }
+        return response()->json($this->formatVenue($venue), 201);
+    } catch (\Exception $e) {
+        return response()->json(['message' => $e->getMessage()], 500);
     }
+}
 
     /**
      * OWNER: Show specific venue
@@ -160,37 +167,44 @@ class VenueController extends Controller
      * OWNER: Update venue
      */
     public function update(Request $request, $id)
-    {
-        $venue = Venue::where('user_id', Auth::id())->findOrFail($id);
-        try {
-            $existingImages = $this->parseJsonField($request->images);
-
-            if ($request->hasFile('new_images')) {
-                foreach ($request->file('new_images') as $image) {
-                    $existingImages[] = $image->store('venues', 'public');
-                }
+{
+    $venue = Venue::where('user_id', Auth::id())->findOrFail($id);
+    try {
+        $existingImages = $this->parseJsonField($request->images);
+        if ($request->hasFile('new_images')) {
+            foreach ($request->file('new_images') as $image) {
+                $existingImages[] = $image->store('venues', 'public');
             }
-
-            $venue->update([
-                'name' => $request->name ?? $venue->name,
-                'city' => $request->city ?? $venue->city,
-                'capacity' => $request->capacity ?? $venue->capacity,
-                'price_per_plate' => $request->price_per_plate ?? $venue->price_per_plate,
-                'description' => $request->description ?? $venue->description,
-                'amenities' => $request->has('amenities') ? $this->parseJsonField($request->amenities) : $venue->amenities,
-                'event_types' => $request->has('event_types') ? $this->parseJsonField($request->event_types) : $venue->event_types,
-                'images' => $existingImages,
-                'hall_cost' => $request->hall_cost ?? $venue->hall_cost,  // <- new
-
-                'primary_image' => $existingImages[0] ?? null,
-                'status' => 'pending', // Re-verify on edit
-            ]);
-
-            return response()->json($this->formatVenue($venue));
-        } catch (\Exception $e) {
-            return response()->json(['message' => 'Update failed'], 500);
         }
+
+        // Handle documents
+        $existingDocuments = $this->parseJsonField($request->documents);
+        if ($request->hasFile('new_documents')) {
+            foreach ($request->file('new_documents') as $doc) {
+                $existingDocuments[] = $doc->store('venues/documents', 'public');
+            }
+        }
+
+        $venue->update([
+            'name' => $request->name ?? $venue->name,
+            'city' => $request->city ?? $venue->city,
+            'capacity' => $request->capacity ?? $venue->capacity,
+            'price_per_plate' => $request->price_per_plate ?? $venue->price_per_plate,
+            'description' => $request->description ?? $venue->description,
+            'amenities' => $request->has('amenities') ? $this->parseJsonField($request->amenities) : $venue->amenities,
+            'event_types' => $request->has('event_types') ? $this->parseJsonField($request->event_types) : $venue->event_types,
+            'images' => $existingImages,
+            'documents' => $existingDocuments,
+            'hall_cost' => $request->hall_cost ?? $venue->hall_cost,
+            'primary_image' => $existingImages[0] ?? null,
+            'status' => 'pending',
+        ]);
+
+        return response()->json($this->formatVenue($venue));
+    } catch (\Exception $e) {
+        return response()->json(['message' => 'Update failed'], 500);
     }
+}
 
     /**
      * PUBLIC: Browse all venues
@@ -263,6 +277,10 @@ class VenueController extends Controller
         $data['primary_image'] = $venue->primary_image
             ? url(Storage::url($venue->primary_image))
             : null;
+        
+        $data['documents'] = collect($venue->documents ?? [])
+        ->map(fn ($path) => url(Storage::url($path)))
+        ->values();
 
         // 2. Format Owner Info for the Frontend Detail Page
         $data['owner'] = [
