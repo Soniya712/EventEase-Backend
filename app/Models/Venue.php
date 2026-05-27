@@ -39,7 +39,7 @@ class Venue extends Model
         'amenities' => 'array',
         'event_types' => 'array',
         'images' => 'array',
-        'documents'=> 'array',
+        'documents' => 'array',
         'capacity' => 'integer',
         'price_per_plate' => 'float',
     ];
@@ -48,6 +48,7 @@ class Venue extends Model
     {
         return $this->belongsTo(User::class);
     }
+
     /**
      * Get the owner of the venue
      */
@@ -63,8 +64,19 @@ class Venue extends Model
     {
         return $this->hasMany(VenueInquiry::class);
     }
+
     public function bookings()
     {
         return $this->hasMany(Booking::class);
+    }
+
+    /**
+     * Accessor to get total number of bookings for this venue.
+     * Usage: $venue->total_bookings
+     * (Make sure to load the 'bookings' relationship first or use withCount.)
+     */
+    public function getTotalBookingsAttribute()
+    {
+        return $this->bookings()->count();
     }
 }

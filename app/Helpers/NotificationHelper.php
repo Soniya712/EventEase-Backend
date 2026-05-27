@@ -46,16 +46,27 @@ class NotificationHelper
     }
 
     // Advance payment received -> notify customer (and optionally owner)
-    public static function advancePaymentReceived($customerId, $bookingId, $amount, $venueName)
-    {
-        return self::send(
-            $customerId,
-            'payment_received',
-            'Advance Payment Received',
-            "Advance payment of ₹{$amount} for booking #{$bookingId} at {$venueName} has been received.",
-            ['booking_id' => $bookingId, 'amount' => $amount, 'type' => 'advance']
-        );
-    }
+   // Updated method in NotificationHelper
+public static function advancePaymentReceived($customerId, $ownerId, $bookingId, $amount, $venueName)
+{
+    // 1. Notify customer
+    self::send(
+        $customerId,
+        'payment_received',
+        'Advance Payment Received',
+        "Advance payment of ₹{$amount} for booking #{$bookingId} at {$venueName} has been received.",
+        ['booking_id' => $bookingId, 'amount' => $amount, 'type' => 'advance']
+    );
+
+    // 2. Notify venue owner
+    return self::send(
+        $ownerId,
+        'payment_received_owner',
+        'Advance Payment Received from Customer',
+        "Customer has paid advance ₹{$amount} for booking #{$bookingId} at {$venueName}.",
+        ['booking_id' => $bookingId, 'amount' => $amount, 'type' => 'advance', 'customer_id' => $customerId]
+    );
+}
 
     // Remaining payment received -> notify customer
     public static function remainingPaymentReceived($customerId, $bookingId, $amount, $venueName)

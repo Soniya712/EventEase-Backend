@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\DB;
 use App\Helpers\NotificationHelper;
+use App\Models\Notification;
 
 class VenueController extends Controller
 {
@@ -148,6 +149,21 @@ class VenueController extends Controller
             'status' => 'pending',
         ]);
 
+        $admins = User::role('admin')->get();
+        foreach ($admins as $admin) {
+            Notification::create([
+                'user_id' => $admin->id,
+                'type' => 'venue_pending',
+                'title' => 'New Venue Pending Approval',
+                'message' => "{$venue->name} has been submitted for approval by {$venue->user->name}.",
+                'data' => json_encode([
+                    'venue_id' => $venue->id,
+                    'venue_name' => $venue->name,
+                ]),
+                'is_read' => false,
+            ]);
+        }
+
         return response()->json($this->formatVenue($venue), 201);
     } catch (\Exception $e) {
         return response()->json(['message' => $e->getMessage()], 500);
@@ -163,22 +179,56 @@ class VenueController extends Controller
         return response()->json($this->formatVenue($venue));
     }
 
-    /**
-     * OWNER: Update venue
-     */
-    public function update(Request $request, $id)
+    
+/**
+ * Convert a full URL to a relative storage path.
+ */
+private function normalizePath(?string $path): ?string
+{
+    if (!$path) return null;
+
+    // If it's already relative and starts with 'venues/' or 'storage/', keep it.
+    if (preg_match('#^(venues/|storage/)#', $path)) {
+        return $path;
+    }
+
+    // If it's a full URL, extract everything after '/storage/'
+    if (preg_match('#/storage/(.*)$#', $path, $matches)) {
+        return $matches[1];
+    }
+
+    // Fallback: keep as is (but log a warning)
+    Log::warning('Unexpected image path format', ['path' => $path]);
+    return $path;
+}
+
+/**
+ * OWNER: Update venue
+ */
+public function update(Request $request, $id)
 {
     $venue = Venue::where('user_id', Auth::id())->findOrFail($id);
     try {
-        $existingImages = $this->parseJsonField($request->images);
+        // Normalize existing images from request (they may be absolute URLs)
+        $existingImages = collect($this->parseJsonField($request->images))
+            ->map(fn($img) => $this->normalizePath($img))
+            ->filter()
+            ->values()
+            ->toArray();
+
         if ($request->hasFile('new_images')) {
             foreach ($request->file('new_images') as $image) {
                 $existingImages[] = $image->store('venues', 'public');
             }
         }
 
-        // Handle documents
-        $existingDocuments = $this->parseJsonField($request->documents);
+        // Normalize existing documents similarly
+        $existingDocuments = collect($this->parseJsonField($request->documents))
+            ->map(fn($doc) => $this->normalizePath($doc))
+            ->filter()
+            ->values()
+            ->toArray();
+
         if ($request->hasFile('new_documents')) {
             foreach ($request->file('new_documents') as $doc) {
                 $existingDocuments[] = $doc->store('venues/documents', 'public');

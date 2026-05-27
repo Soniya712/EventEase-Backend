@@ -75,6 +75,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/bookings', [BookingController::class, 'ownerBookings']);
         Route::post('/bookings/{id}/status', [BookingController::class, 'updateStatus']);
         Route::get('/inquiries', [VenueInquiryController::class, 'getOwnerAllInquiries']);
+        Route::get('/payments', [BookingController::class, 'ownerPayments']);
     });
 
     // Admin Routes

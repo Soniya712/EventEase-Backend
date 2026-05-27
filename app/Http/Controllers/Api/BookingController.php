@@ -265,4 +265,70 @@ class BookingController extends Controller
             'payments' => $payments,
         ]);
     }
+    /**
+ * OWNER: Get all payments for bookings of owner's venues
+ */
+public function ownerPayments()
+{
+    $user = Auth::user();
+    
+    // Get all venue IDs owned by this user
+    $venueIds = Venue::where('user_id', $user->id)->pluck('id');
+    
+    // Get all bookings for those venues
+    $bookings = Booking::whereIn('venue_id', $venueIds)
+        ->with('venue')
+        ->latest()
+        ->get();
+    
+    $payments = [];
+    
+    foreach ($bookings as $booking) {
+        // Advance payment
+        if ($booking->advance_paid > 0 && $booking->advance_paid_at) {
+            $payments[] = [
+                'id'             => $booking->id . '-advance',
+                'booking_id'     => $booking->id,
+                'booking_reference' => 'EVT-' . str_pad($booking->id, 5, '0', STR_PAD_LEFT),
+                'customer_name'  => $booking->user->name ?? 'Customer',
+                'customer_email' => $booking->user->email ?? 'N/A',
+                'customer_phone' => $booking->user->phone ?? 'N/A',
+                'venue_name'     => $booking->venue->name,
+                'event_date'     => $booking->event_date->toDateString(),
+                'amount'         => (float) $booking->advance_paid,
+                'type'           => 'advance',
+                'status'         => 'paid',
+                'payment_method' => 'Khalti',
+                'transaction_id' => $booking->advance_transaction_id ?? 'N/A',
+                'paid_at'        => $booking->advance_paid_at,
+            ];
+        }
+        
+        // Final payment (remaining due paid)
+        if ($booking->remaining_due == 0 && $booking->advance_paid > 0 && $booking->advance_paid < $booking->total_amount) {
+            $finalAmount = $booking->total_amount - $booking->advance_paid;
+            $payments[] = [
+                'id'             => $booking->id . '-final',
+                'booking_id'     => $booking->id,
+                'booking_reference' => 'EVT-' . str_pad($booking->id, 5, '0', STR_PAD_LEFT),
+                'customer_name'  => $booking->user->name ?? 'Customer',
+                'customer_email' => $booking->user->email ?? 'N/A',
+                'customer_phone' => $booking->user->phone ?? 'N/A',
+                'venue_name'     => $booking->venue->name,
+                'event_date'     => $booking->event_date->toDateString(),
+                'amount'         => (float) $finalAmount,
+                'type'           => 'remaining',
+                'status'         => 'paid',
+                'payment_method' => 'Khalti',
+                'transaction_id' => 'FINAL-' . $booking->id,
+                'paid_at'        => $booking->updated_at->toISOString(),
+            ];
+        }
+    }
+    
+    // Sort by paid_at descending (most recent first)
+    usort($payments, fn($a, $b) => strtotime($b['paid_at']) - strtotime($a['paid_at']));
+    
+    return response()->json($payments);
+}
 }

@@ -87,51 +87,54 @@ class KhaltiPaymentController extends Controller
 
     // Verify 30% advance payment
     public function verify(Request $request)
-    {
-        try {
-            $pidx = $request->query('pidx');
-            $bookingId = $request->query('purchase_order_id');
-            $status = $request->query('status');
+{
+    try {
+        $pidx = $request->query('pidx');
+        $bookingId = $request->query('purchase_order_id');
+        $status = $request->query('status');
 
-            Log::info('Khalti callback', ['pidx' => $pidx, 'booking_id' => $bookingId, 'status' => $status]);
+        Log::info('Khalti callback', ['pidx' => $pidx, 'booking_id' => $bookingId, 'status' => $status]);
 
-            if ($status !== 'Completed' || !$bookingId) {
-                return redirect(env('FRONTEND_URL') . '/my-bookings?payment=failed');
-            }
-
-            $booking = Booking::find($bookingId);
-            if (!$booking) {
-                return redirect(env('FRONTEND_URL') . '/my-bookings?payment=failed');
-            }
-
-            // Already fully paid? prevent duplicate
-            if ($booking->payment_status === 'paid') {
-                return redirect(env('FRONTEND_URL') . '/my-bookings?payment=success');
-            }
-
-            // Calculate 30% advance
-            $advancePercent = 30;
-            $advancePaid = ($booking->total_amount * $advancePercent) / 100;
-            $remainingDue = $booking->total_amount - $advancePaid;
-
-            $booking->advance_paid = $advancePaid;
-            $booking->remaining_due = $remainingDue;
-            $booking->advance_paid_at = now(); // ✅ save correct field
-            $booking->payment_status = ($remainingDue > 0) ? 'partial' : 'paid';
-            $booking->save();
-            NotificationHelper::advancePaymentReceived(
-                $booking->user_id,
-                $booking->id,
-                $request->amount,
-                $booking->venue->name
-            );
-
-            return redirect(env('FRONTEND_URL') . '/my-bookings?payment=success');
-        } catch (\Exception $e) {
-            Log::error('Verify exception', ['message' => $e->getMessage()]);
+        if ($status !== 'Completed' || !$bookingId) {
             return redirect(env('FRONTEND_URL') . '/my-bookings?payment=failed');
         }
+
+        $booking = Booking::find($bookingId);
+        if (!$booking) {
+            return redirect(env('FRONTEND_URL') . '/my-bookings?payment=failed');
+        }
+
+        // Already fully paid? prevent duplicate
+        if ($booking->payment_status === 'paid') {
+            return redirect(env('FRONTEND_URL') . '/my-bookings?payment=success');
+        }
+
+        // Calculate 30% advance
+        $advancePercent = 30;
+        $advancePaid = ($booking->total_amount * $advancePercent) / 100;
+        $remainingDue = $booking->total_amount - $advancePaid;
+
+        $booking->advance_paid = $advancePaid;
+        $booking->remaining_due = $remainingDue;
+        $booking->advance_paid_at = now();
+        $booking->payment_status = ($remainingDue > 0) ? 'partial' : 'paid';
+        $booking->save();
+
+        // ✅ FIXED: Send notification to both customer and owner
+        NotificationHelper::advancePaymentReceived(
+            $booking->user_id,           // customer ID
+            $booking->venue->owner_id,   // owner ID (from venue)
+            $booking->id,                // booking ID
+            $advancePaid,                // amount (calculated)
+            $booking->venue->name        // venue name
+        );
+
+        return redirect(env('FRONTEND_URL') . '/my-bookings?payment=success');
+    } catch (\Exception $e) {
+        Log::error('Verify exception', ['message' => $e->getMessage()]);
+        return redirect(env('FRONTEND_URL') . '/my-bookings?payment=failed');
     }
+}
 
     // Initiate full payment (remaining due)
     public function initiateFullPayment(Request $request)
